@@ -6,10 +6,26 @@ type ItemEffectType =
   | 'damage_percent'
   | 'max_hp_percent'
   | 'dodge_chance'
-  | 'elemental_damage';
+  | 'elemental_damage'
+  | 'heal_percent_damage';
+
+type TriggerEffect =
+  | 'passive'
+  | 'before_attack'
+  | 'after_attack'
+  | 'before_damage'
+  | 'after_damage'
+  | 'on_critical'
+  | 'on_dodge'
+  | 'on_kill'
+  | 'on_hit'
+  | 'on_turn_start'
+  | 'on_turn_end'
+  | 'on_low_hp';
 
 export interface IItemEffect {
   type: ItemEffectType;
+  trigger: TriggerEffect;
   value?: number;
 }
 
@@ -73,6 +89,7 @@ export const ITEM_DATABASE: Record<string, IGameItem> = {
     effects: [
       {
         type: 'crit_multiplier',
+        trigger: 'passive',
         value: 1.1,
       },
     ],
@@ -140,6 +157,7 @@ export const ITEM_DATABASE: Record<string, IGameItem> = {
     effects: [
       {
         type: 'crit_multiplier',
+        trigger: 'passive',
         value: 1.3,
       },
     ],
@@ -156,6 +174,7 @@ export const ITEM_DATABASE: Record<string, IGameItem> = {
     effects: [
       {
         type: 'crit_multiplier',
+        trigger: 'passive',
         value: 1.5,
       },
     ],
@@ -212,10 +231,12 @@ export const ITEM_DATABASE: Record<string, IGameItem> = {
     effects: [
       {
         type: 'damage_percent',
+        trigger: 'passive',
         value: 30,
       },
       {
         type: 'max_hp_percent',
+        trigger: 'passive',
         value: -10,
       },
     ],
@@ -228,6 +249,7 @@ export const ITEM_DATABASE: Record<string, IGameItem> = {
     effects: [
       {
         type: 'crit_chance',
+        trigger: 'passive',
         value: 10,
       },
     ],
@@ -240,6 +262,7 @@ export const ITEM_DATABASE: Record<string, IGameItem> = {
     effects: [
       {
         type: 'dodge_chance',
+        trigger: 'passive',
         value: 15,
       },
     ],
@@ -252,22 +275,24 @@ export const ITEM_DATABASE: Record<string, IGameItem> = {
     effects: [
       {
         type: 'damage_percent',
+        trigger: 'on_low_hp',
         value: 50, //TODO: Below 30% HP 50 -> 75
       },
     ],
   },
 
-  // vampiric_fang: {
-  //   id: 'vampiric_fang',
-  //   name: 'Vampiric Fang',
-  //   type: 'accessory',
-  //   effects: [
-  //     {
-  //       type: '', //TODO: add heal_after_attack
-  //       value: 50,
-  //     },
-  //   ],
-  // },
+  vampiric_fang: {
+    id: 'vampiric_fang',
+    name: 'Vampiric Fang',
+    type: 'accessory',
+    effects: [
+      {
+        type: 'heal_percent_damage', //TODO: add heal_after_attack
+        trigger: 'after_attack',
+        value: 50,
+      },
+    ],
+  },
 
   // Infernal Core
   // +20% Fire Damage
