@@ -15,7 +15,7 @@ const gameSchema = new Schema<IGame>(
     },
     status: {
       type: String,
-      enum: ['pendiente', 'jugando', 'completado'],
+      enum: ['pendiente', 'jugando', 'terminado'],
       default: 'pendiente',
     },
     votedBy: {

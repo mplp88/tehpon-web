@@ -147,6 +147,7 @@ let mobDespawnTimer: NodeJS.Timeout | null = null;
 async function spawnRandomMob(
   chatClient: ChatClient,
   channel: string,
+  level: number | null,
 ): Promise<void> {
   if (activeMob) {
     chatClient.say(
@@ -168,7 +169,8 @@ async function spawnRandomMob(
 
     // 2. Definimos el nivel del Mob: El promedio del chat +/- 2 niveles (Mínimo nivel 1, máximo 30)
     const variacionNivel = Math.floor(Math.random() * 5) - 2; // Da entre -2 y +2
-    const mobLevel = Math.max(1, Math.min(30, nivelBase + variacionNivel));
+    const mobLevel =
+      level ?? Math.max(1, Math.min(30, nivelBase + variacionNivel));
 
     const template =
       MOB_TEMPLATES[Math.floor(Math.random() * MOB_TEMPLATES.length)];
@@ -510,9 +512,15 @@ async function main(): Promise<void> {
       );
     }
 
-    startAutomaticTimers(chatClient, channel);
-    sendSystemBootSequence(chatClient, channel);
+    //startAutomaticTimers(chatClient, channel);
+    //sendSystemBootSequence(chatClient, channel);
   });
+
+  const ttsUsage = new Map();
+
+  const TTS_MAX_MESSAGES = 5;
+  const TTS_WINDOW_MS = 60 * 1000; // 1 minuto
+  const TTS_COOLDOWN_MS = 2 * 60 * 1000; // 2 minutos
 
   chatClient.onMessage(async (channel, user, text, message) => {
     const args = text.trim().split(' ');
@@ -567,6 +575,106 @@ async function main(): Promise<void> {
     if (command === '!refrescarcomandos') {
       commandManager.loadCommands();
       chatClient.say(channel, 'Se refrescaron los comandos manualmente');
+      return;
+    }
+
+    if (command === '!tts') {
+      const input = args.slice(1).join(' ').trim();
+
+      if (!input) {
+        chatClient.say(
+          channel,
+          `@${displayName}, para usar el comando TTS escribí '!tts <texto>' (sin los <>).`,
+        );
+
+        console.log(`@${displayName} no envió texto para el TTS.`);
+        return;
+      }
+
+      const username = displayName.toLowerCase();
+      const now = Date.now();
+
+      // Recuperamos el registro del usuario.
+      let usage = ttsUsage.get(username);
+
+      if (!usage) {
+        usage = {
+          timestamps: [],
+          cooldownUntil: 0,
+          cooldownNotified: false,
+        };
+      }
+
+      // Si está en cooldown, rechazamos el mensaje.
+      if (now < usage.cooldownUntil) {
+        if (!usage.cooldownNotified) {
+          const remainingSeconds = Math.ceil(
+            (usage.cooldownUntil - now) / 1000,
+          );
+
+          chatClient.say(
+            channel,
+            `@${displayName}, tenés que esperar ${remainingSeconds} segundos para volver a usar el TTS.`,
+          );
+
+          usage.cooldownNotified = true;
+        }
+
+        ttsUsage.set(username, usage);
+        return;
+      }
+
+      // Si el cooldown ya venció, reiniciamos el estado.
+      if (usage.cooldownUntil > 0) {
+        usage = {
+          timestamps: [],
+          cooldownUntil: 0,
+          cooldownNotified: false,
+        };
+      }
+
+      // Conservamos solamente los usos de los últimos 60 segundos.
+      usage.timestamps = usage.timestamps.filter(
+        (timestamp: number) => now - timestamp < TTS_WINDOW_MS,
+      );
+
+      // Si ya utilizó 5 TTS, bloqueamos el sexto.
+      if (usage.timestamps.length >= TTS_MAX_MESSAGES) {
+        usage.cooldownUntil = now + TTS_COOLDOWN_MS;
+        usage.cooldownNotified = true;
+
+        chatClient.say(
+          channel,
+          `@${displayName}, enviaste muchos TTS juntos. Tenés que esperar 2 minutos para volver a enviar.`,
+        );
+
+        console.log(
+          `TTS cooldown activado para @${displayName} por 2 minutos.`,
+        );
+
+        ttsUsage.set(username, usage);
+        return;
+      }
+
+      // Registramos el uso permitido.
+      usage.timestamps.push(now);
+      ttsUsage.set(username, usage);
+
+      // Conservamos tu límite de 200 caracteres.
+      const cleanText = `${displayName} dice: ${input.substring(0, 200)}`;
+
+      axios
+        .post('http://localhost:5050/api/overlay/alert', {
+          message: cleanText,
+          username: displayName,
+          isTts: true,
+          image: null,
+          sound: null,
+        })
+        .catch((error) => {
+          console.error('Error enviando el TTS al overlay:', error.message);
+        });
+
       return;
     }
 
@@ -1017,6 +1125,17 @@ async function main(): Promise<void> {
         console.error(err);
       }
 
+      return;
+    }
+
+    if (command === '!spawn' && message.userInfo.isBroadcaster) {
+      let level = null;
+
+      if (isNaN(Number(args[1]))) {
+        level = args[1];
+      }
+
+      spawnRandomMob(chatClient, channel, level);
       return;
     }
 
