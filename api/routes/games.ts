@@ -99,6 +99,7 @@ router.post('/', requireStreamerAdmin, async (req, res) => {
 router.patch('/:id/current', requireStreamerAdmin, async (req, res) => {
   try {
     const { id } = req.params;
+    const completePrevious = req.body?.completePrevious === true;
 
     const game = await Game.findById(id);
 
@@ -108,12 +109,17 @@ router.patch('/:id/current', requireStreamerAdmin, async (req, res) => {
       });
     }
 
-    // Sacamos el estado "jugando" de cualquier otro juego.
+    // El juego anterior pasa a pendiente o completado.
     await Game.updateMany(
       { status: 'jugando', _id: { $ne: game._id } },
-      { $set: { status: 'pendiente' } },
+      {
+        $set: {
+          status: completePrevious ? 'terminado' : 'pendiente',
+        },
+      },
     );
 
+    // El juego seleccionado pasa a ser el actual.
     game.status = 'jugando';
     await game.save();
 

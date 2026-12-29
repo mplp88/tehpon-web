@@ -6,12 +6,15 @@ import UpdatesCard from '@/components/UpdatesCard.vue'
 import NowPlaying from '@/components/NowPlaying.vue'
 import logoImg from '@/assets/logo.png'
 
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useAlerts } from '@/composables/useAlerts'
 import Swal from 'sweetalert2'
 import axios from 'axios'
+import Fuse from 'fuse.js'
+
 import { useAuth } from '@/composables/useAuth'
 import type IGame from '@/models/game.interface'
+import FreeGamesCard from '@/components/FreeGamesCard.vue'
 
 const { showError } = useAlerts()
 const { isAdmin, token } = useAuth()
@@ -22,6 +25,7 @@ const currentGame = ref<IGame | undefined>(undefined)
 const loading = ref<boolean>(true)
 
 const adminMenuOpen = ref(false)
+const adminMenuRef = ref<HTMLElement | null>(null)
 
 const toggleAdminMenu = () => {
   adminMenuOpen.value = !adminMenuOpen.value
@@ -77,8 +81,7 @@ const openAddGameModal = async () => {
       },
     )
 
-    //TODO: Fix notify GamesCard to fetchGames()
-    //await fetchGames()
+    await fetchGames()
 
     await Swal.fire({
       title: 'JUEGO AGREGADO',
@@ -101,7 +104,9 @@ const openAddGameModal = async () => {
 }
 
 const openChangeCurrentGameModal = async () => {
-  const availableGames = games.value.filter((game) => game.status !== 'jugando')
+  const availableGames = games.value
+    .filter((game) => game.status !== 'jugando')
+    .sort((a, b) => a.title.localeCompare(b.title, 'es', { sensitivity: 'base' }))
 
   if (!availableGames.length) {
     await Swal.fire({
@@ -121,38 +126,116 @@ const openChangeCurrentGameModal = async () => {
     return
   }
 
-  const gamesHtml = availableGames
-    .map(
-      (game) => `
-        <button
-          type="button"
-          class="game-option"
-          data-game-id="${game._id}"
-        >
-          <span class="game-option-title">
-            <i class="fa-solid fa-gamepad"></i>
-            ${game.title}
-          </span>
+  const fuse = new Fuse(availableGames, {
+    keys: ['title'],
+    threshold: 0.4,
+    ignoreLocation: true,
+    minMatchCharLength: 2,
+  })
 
-          <span class="game-option-votes">
-            ${game.votedBy.length} pts
-          </span>
-        </button>
-      `,
-    )
-    .join('')
+  // Evitar insertar títulos directamente como HTML.
+  const escapeHtml = (value: string) =>
+    value.replace(/[&<>"']/g, (char) => {
+      const entities: Record<string, string> = {
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#039;',
+      }
 
-  const { value: gameId } = await Swal.fire({
+      return entities[char] ?? char
+    })
+
+  const renderGameOptions = (query = '') => {
+    const filteredGames = query.trim()
+      ? fuse.search(query.trim()).map((result) => result.item)
+      : availableGames
+
+    if (!filteredGames.length) {
+      return `
+        <div class="text-center text-slate-400 py-6">
+          <i class="fa-solid fa-magnifying-glass mb-2 text-xl"></i>
+          <p>No se encontraron juegos.</p>
+        </div>
+      `
+    }
+
+    return filteredGames
+      .map(
+        (game) => `
+          <button
+            type="button"
+            class="game-option"
+            data-game-id="${escapeHtml(game._id)}"
+          >
+            <span class="game-option-title">
+              <i class="fa-solid fa-gamepad"></i>
+              ${escapeHtml(game.title)}
+            </span>
+
+            <span class="game-option-votes">
+              ${game.votedBy.length} pts
+            </span>
+          </button>
+        `,
+      )
+      .join('')
+  }
+
+  const { value: selection } = await Swal.fire<{
+    gameId: string
+    completePrevious: boolean
+  }>({
     title: 'CAMBIAR JUEGO ACTUAL',
 
     html: `
-      <div class="game-selector">
-        ${gamesHtml}
-      </div>
+      <div class="flex flex-col gap-3 text-left">
 
-      <div class="selected-game">
-        <i class="fa-solid fa-circle-info"></i>
-        Seleccioná un juego
+        <!-- Buscador -->
+        <div>
+          <input
+            id="game-search"
+            type="text"
+            placeholder="Buscar juego..."
+            autocomplete="off"
+            class="w-full bg-slate-900 border border-synth-purple/50 rounded-lg px-3 py-2 text-white font-mono text-sm outline-none focus:border-synth-purple"
+          />
+        </div>
+
+        <!-- Lista de juegos -->
+        <div
+          id="game-selector"
+          class="game-selector"
+        >
+          ${renderGameOptions()}
+        </div>
+
+        <!-- Juego seleccionado -->
+        <div
+          class="selected-game"
+          id="selected-game"
+        >
+          <i class="fa-solid fa-circle-info"></i>
+          Seleccioná un juego
+        </div>
+
+        <!-- Completar juego anterior -->
+        <label class="flex items-center gap-3 cursor-pointer bg-slate-900/80 border border-slate-700 rounded-lg p-3">
+          <input
+            id="complete-previous-game"
+            type="checkbox"
+            class="w-4 h-4 accent-purple-500 cursor-pointer"
+          />
+
+          <span class="text-sm text-white">
+            <strong>Marcar como completado</strong>
+            <span class="block text-xs text-slate-400 mt-1">
+              El juego actual pasará a completado en lugar de pendiente.
+            </span>
+          </span>
+        </label>
+
       </div>
     `,
 
@@ -176,27 +259,44 @@ const openChangeCurrentGameModal = async () => {
 
       if (!popup) return
 
-      const buttons = popup.querySelectorAll<HTMLButtonElement>('.game-option')
+      const searchInput = popup.querySelector<HTMLInputElement>('#game-search')
+      const selector = popup.querySelector<HTMLElement>('#game-selector')
+      const selected = popup.querySelector<HTMLElement>('#selected-game')
 
-      const selected = popup.querySelector('.selected-game') as HTMLElement | null
+      if (!searchInput || !selector || !selected) return
 
-      buttons.forEach((button) => {
-        button.addEventListener('click', () => {
-          buttons.forEach((b) => b.classList.remove('selected'))
+      // Búsqueda en tiempo real.
+      searchInput.addEventListener('input', () => {
+        selector.innerHTML = renderGameOptions(searchInput.value)
+      })
 
-          button.classList.add('selected')
+      // Delegación de eventos para las opciones de juego.
+      selector.addEventListener('click', (event) => {
+        const target = event.target
 
-          const title = button.querySelector('.game-option-title')?.textContent?.trim()
+        if (!(target instanceof Element)) return
 
-          if (selected) {
-            selected.innerHTML = `
-              <i class="fa-solid fa-check"></i>
-              ${title}
-            `
-          }
+        const button = target.closest<HTMLButtonElement>('.game-option')
 
-          popup.dataset.selectedGame = button.dataset.gameId ?? ''
+        if (!button) return
+
+        selector.querySelectorAll('.game-option').forEach((option) => {
+          option.classList.remove('selected')
         })
+
+        button.classList.add('selected')
+
+        const gameId = button.dataset.gameId ?? ''
+        const game = availableGames.find((item) => item._id === gameId)
+
+        if (!game) return
+
+        popup.dataset.selectedGame = gameId
+
+        selected.innerHTML = `
+          <i class="fa-solid fa-check"></i>
+          ${escapeHtml(game.title)}
+        `
       })
     },
 
@@ -211,20 +311,32 @@ const openChangeCurrentGameModal = async () => {
         return false
       }
 
-      return selectedGame
+      const completePrevious =
+        popup?.querySelector<HTMLInputElement>('#complete-previous-game')?.checked ?? false
+
+      return {
+        gameId: selectedGame,
+        completePrevious,
+      }
     },
   })
 
-  if (!gameId) return
+  if (!selection) return
 
-  const selectedGame = games.value.find((game) => game._id === gameId)
+  const selectedGame = games.value.find((game) => game._id === selection.gameId)
 
   try {
-    await axios.patch(`${API_URL}/api/games/${gameId}/current`, null, {
-      headers: {
-        Authorization: `Bearer ${token.value}`,
+    await axios.patch(
+      `${API_URL}/api/games/${selection.gameId}/current`,
+      {
+        completePrevious: selection.completePrevious,
       },
-    })
+      {
+        headers: {
+          Authorization: `Bearer ${token.value}`,
+        },
+      },
+    )
 
     await fetchGames()
     await getCurrentGame()
@@ -250,12 +362,35 @@ const openChangeCurrentGameModal = async () => {
 }
 
 const sortGames = (rawGames: IGame[]) => {
-  const games = rawGames.sort((a: IGame, b: IGame) => {
-    if (a.status === 'jugando') return -1
-    if (b.status === 'jugando') return 1
-    return (b.votedBy?.length || 0) - (a.votedBy?.length || 0)
+  const statusPriority: Record<string, number> = {
+    jugando: 0,
+    pendiente: 1,
+    completado: 2,
+  }
+
+  return [...rawGames].sort((a, b) => {
+    const priorityA = statusPriority[a.status] ?? 3
+    const priorityB = statusPriority[b.status] ?? 3
+
+    // Primero ordenar por estado.
+    if (priorityA !== priorityB) {
+      return priorityA - priorityB
+    }
+
+    // Dentro de los pendientes, ordenar por votos.
+    if (a.status === 'pendiente') {
+      const voteDifference = (b.votedBy?.length ?? 0) - (a.votedBy?.length ?? 0)
+
+      if (voteDifference !== 0) {
+        return voteDifference
+      }
+    }
+
+    // Desempate alfabético.
+    return a.title.localeCompare(b.title, 'es', {
+      sensitivity: 'base',
+    })
   })
-  return games
 }
 
 const fetchGames = async () => {
@@ -285,6 +420,16 @@ const getCurrentGame = async () => {
   currentGame.value = data
 }
 
+const handleOutsideClick = (event: PointerEvent) => {
+  if (!adminMenuOpen.value) return
+
+  const target = event.target
+
+  if (target instanceof Node && !adminMenuRef.value?.contains(target)) {
+    adminMenuOpen.value = false
+  }
+}
+
 onMounted(async () => {
   await fetchGames()
   setInterval(
@@ -295,6 +440,12 @@ onMounted(async () => {
   )
 
   await getCurrentGame()
+
+  document.addEventListener('pointerdown', handleOutsideClick)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', handleOutsideClick)
 })
 </script>
 
@@ -331,16 +482,32 @@ onMounted(async () => {
       </div>
     </header>
 
-    <!-- Main Grid exacto de 3 columnas para Desktop -->
-    <main class="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-8">
-      <LinksCard />
-      <GamesCard :games="games" :loading="loading" @update-game-status="updateGameStatus" />
-      <CommandsCard />
+    <!-- Main Grid -->
+    <main class="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-6 gap-8">
+      <!-- Primera fila: tres cards -->
+      <LinksCard class="lg:col-span-2" />
+
+      <GamesCard
+        class="lg:col-span-2"
+        :games="games"
+        :loading="loading"
+        @update-game-status="updateGameStatus"
+      />
+
+      <CommandsCard class="lg:col-span-2" />
+
+      <!-- Segunda fila: dos cards -->
+      <FreeGamesCard class="lg:col-span-3" />
+
       <UpdatesCard class="lg:col-span-3" />
     </main>
 
     <!-- Admin Floating Menu -->
-    <div v-if="isAdmin" class="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-3">
+    <div
+      v-if="isAdmin"
+      ref="adminMenuRef"
+      class="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-3"
+    >
       <!-- Menu -->
       <Transition
         enter-active-class="transition-all duration-200 ease-out"
@@ -354,7 +521,7 @@ onMounted(async () => {
           <!-- Agregar juego -->
           <button
             type="button"
-            @click="openAddGameModal"
+            @click="((adminMenuOpen = false), openAddGameModal())"
             class="flex items-center gap-3 px-4 py-2.5 bg-slate-950/95 border border-synth-cyan text-synth-cyan rounded-lg font-mono font-bold text-sm shadow-neon-cyan hover:bg-synth-cyan hover:text-slate-950 transition-all duration-200"
           >
             <span>AGREGAR JUEGO</span>
@@ -364,7 +531,7 @@ onMounted(async () => {
           <!-- Cambiar juego actual -->
           <button
             type="button"
-            @click="openChangeCurrentGameModal"
+            @click="((adminMenuOpen = false), openChangeCurrentGameModal())"
             class="flex items-center gap-3 px-4 py-2.5 bg-slate-950/95 border border-synth-purple text-synth-purple rounded-lg font-mono font-bold text-sm shadow-neon-purple hover:bg-synth-purple hover:text-white transition-all duration-200"
           >
             <span>CAMBIAR JUEGO ACTUAL</span>
